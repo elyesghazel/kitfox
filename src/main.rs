@@ -44,10 +44,13 @@ enum Cmd {
     Launch(LaunchCmd),
     /// Use a browser that already runs with --remote-debugging-port
     Attach {
+        /// Width x height in CSS pixels, e.g. 1280x800
         #[arg(long)]
         viewport: Option<String>,
+        /// Force the overlay on
         #[arg(long)]
         overlay: bool,
+        /// Label on the overlay cursor
         #[arg(long, default_value = "Claude")]
         agent_name: String,
     },
@@ -64,11 +67,13 @@ enum Cmd {
     },
     /// List tabs, or switch/open/close one
     Tabs {
+        /// Switch to the tab with this index
         #[arg(long, conflicts_with_all = ["new", "close"])]
         select: Option<usize>,
         /// Open a new tab (optionally at URL)
         #[arg(long, num_args = 0..=1, default_missing_value = "")]
         new: Option<String>,
+        /// Close the tab with this index
         #[arg(long)]
         close: Option<usize>,
     },
@@ -109,6 +114,7 @@ enum Cmd {
         /// Press Enter afterwards
         #[arg(long)]
         submit: bool,
+        /// Keep the existing content and add to it
         #[arg(long)]
         append: bool,
         #[command(flatten)]
@@ -123,9 +129,12 @@ enum Cmd {
     },
     /// Scroll: up, down, top, bottom, left, right; or --to a target
     Scroll {
+        /// up, down, top, bottom, left, right [default: down]
         dir: Option<String>,
+        /// Pixels to scroll [default: 80% of the viewport]
         #[arg(long)]
         amount: Option<u32>,
+        /// Scroll this element into view instead (@e3, css:..., text:...)
         #[arg(long)]
         to: Option<String>,
         #[command(flatten)]
@@ -135,6 +144,7 @@ enum Cmd {
     Eval { js: String },
     /// Screenshot (when pixels really matter; snapshot is much cheaper)
     Shot {
+        /// Output file [default: kitfox-shot.png or .jpg]
         #[arg(long, short)]
         out: Option<PathBuf>,
         /// Whole page instead of the viewport
@@ -146,10 +156,12 @@ enum Cmd {
     },
     /// Wait for text or a selector (css:/text: prefixes) to appear, or with --gone to disappear
     Wait {
+        /// Text, css:selector or text:exact words
         what: String,
         /// Seconds
         #[arg(long, default_value_t = 10.0)]
         timeout: f64,
+        /// Wait until it disappears instead
         #[arg(long)]
         gone: bool,
     },
@@ -183,6 +195,7 @@ enum Cmd {
         agent_name: String,
         #[arg(long)]
         viewport: Option<String>,
+        /// Device pixel ratio for the viewport, e.g. 2
         #[arg(long)]
         dpr: Option<f64>,
         /// Seconds without requests before the session is ended
@@ -207,15 +220,19 @@ struct LaunchCmd {
     /// Path to the browser binary
     #[arg(long)]
     binary: Option<PathBuf>,
+    /// Page to open after start
     #[arg(long)]
     url: Option<String>,
+    /// Run without a window (overlay is off by default then)
     #[arg(long)]
     headless: bool,
     /// Width x height in CSS pixels, e.g. 1280x800
     #[arg(long)]
     viewport: Option<String>,
+    /// Device pixel ratio for the viewport, e.g. 2
     #[arg(long)]
     dpr: Option<f64>,
+    /// Remote debugging port for the browser
     #[arg(long, default_value_t = 9222)]
     port: u16,
     /// If the profile is open in a running browser, ask it to quit and relaunch
@@ -238,12 +255,16 @@ struct Say {
 
 #[derive(Subcommand)]
 enum RecordCmd {
+    /// Start recording the current tab
     Start {
+        /// Output MP4
         #[arg(long, short)]
         out: PathBuf,
+        /// Frames per second to capture
         #[arg(long, default_value_t = 25)]
         fps: u32,
     },
+    /// Stop and encode the recording
     Stop,
 }
 
