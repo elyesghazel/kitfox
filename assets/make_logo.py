@@ -1,5 +1,6 @@
 """Generates the kitfox pixel-art logo: assets/logo.svg, docs/logo.png, docs/social.png.
 Run: uv run --with pillow python assets/make_logo.py"""
+import os
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
@@ -60,8 +61,8 @@ im = Image.new("RGB", (1280, 640), BG)
 fox = fox_img(24)
 im.paste(fox, (90, (640 - fox.height) // 2 - 10), fox)
 d = ImageDraw.Draw(im)
-bold = "/home/elyes/.local/share/fonts/JetBrainsMonoNF/JetBrainsMonoNerdFont-Bold.ttf"
-reg = "/home/elyes/.local/share/fonts/JetBrainsMonoNF/JetBrainsMonoNerdFont-Medium.ttf"
+bold = os.path.expanduser("~/.local/share/fonts/JetBrainsMonoNF/JetBrainsMonoNerdFont-Bold.ttf")
+reg = os.path.expanduser("~/.local/share/fonts/JetBrainsMonoNF/JetBrainsMonoNerdFont-Medium.ttf")
 d.text((520, 200), "kitfox", font=ImageFont.truetype(bold, 120), fill="#f4f1ee")
 d.text((524, 345), "Watch your agent browse.", font=ImageFont.truetype(reg, 31), fill="#ff8a4c")
 d.text((524, 392), "Up to 94% fewer tokens,", font=ImageFont.truetype(reg, 31), fill="#ff8a4c")

@@ -1,10 +1,11 @@
 """Draws docs/bench.png (measured chart) and docs/snapshot.png (terminal card).
 Run: uv run --with pillow python assets/make_figures.py"""
+import os
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
-FD = "/home/elyes/.local/share/fonts/JetBrainsMonoNF/JetBrainsMonoNerdFont-"
+FD = os.path.expanduser("~/.local/share/fonts/JetBrainsMonoNF/JetBrainsMonoNerdFont-")
 f = lambda w, s: ImageFont.truetype(FD + w + ".ttf", s)
 BG, FG, MUTED, ORANGE, GREY = "#141218", "#f4f1ee", "#9a938d", "#ff8a4c", "#5a5560"
 
