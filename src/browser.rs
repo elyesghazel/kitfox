@@ -1,0 +1,484 @@
+//! Firefox-family browsers: discovery, profiles.ini parsing, profile locks and launching.
+
+use crate::paths;
+use anyhow::{Context, Result, bail};
+use std::fmt;
+use std::net::TcpStream;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Firefox,
+    Zen,
+    LibreWolf,
+    Floorp,
+}
+
+pub const ALL: [Kind; 4] = [Kind::Firefox, Kind::Zen, Kind::LibreWolf, Kind::Floorp];
+
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Kind::Firefox => "firefox",
+            Kind::Zen => "zen",
+            Kind::LibreWolf => "librewolf",
+            Kind::Floorp => "floorp",
+        })
+    }
+}
+
+impl std::str::FromStr for Kind {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self> {
+        Ok(match s.to_ascii_lowercase().as_str() {
+            "firefox" | "ff" => Kind::Firefox,
+            "zen" | "zen-browser" => Kind::Zen,
+            "librewolf" => Kind::LibreWolf,
+            "floorp" => Kind::Floorp,
+            other => bail!("unknown browser {other:?} (expected auto, firefox, zen, librewolf or floorp)"),
+        })
+    }
+}
+
+impl Kind {
+    fn binaries(self) -> &'static [&'static str] {
+        match self {
+            Kind::Firefox => &["firefox", "firefox-esr", "firefox-developer-edition", "firefox-nightly"],
+            Kind::Zen => &["zen-browser", "zen", "zen-bin"],
+            Kind::LibreWolf => &["librewolf"],
+            Kind::Floorp => &["floorp"],
+        }
+    }
+
+    fn mac_apps(self) -> &'static [&'static str] {
+        match self {
+            Kind::Firefox => &["/Applications/Firefox.app/Contents/MacOS/firefox"],
+            Kind::Zen => {
+                &["/Applications/Zen.app/Contents/MacOS/zen", "/Applications/Zen Browser.app/Contents/MacOS/zen"]
+            }
+            Kind::LibreWolf => &["/Applications/LibreWolf.app/Contents/MacOS/librewolf"],
+            Kind::Floorp => &["/Applications/Floorp.app/Contents/MacOS/floorp"],
+        }
+    }
+
+    /// Directories that may hold this browser's profiles.ini.
+    pub fn profile_roots(self) -> Vec<PathBuf> {
+        let Some(h) = dirs::home_dir() else {
+            return vec![];
+        };
+        let rel: &[&str] = match self {
+            Kind::Firefox => &[
+                ".mozilla/firefox",
+                ".config/mozilla/firefox",
+                "snap/firefox/common/.mozilla/firefox",
+                ".var/app/org.mozilla.firefox/.mozilla/firefox",
+                "Library/Application Support/Firefox",
+            ],
+            Kind::Zen => {
+                &[".zen", ".config/zen", ".var/app/app.zen_browser.zen/.zen", "Library/Application Support/zen"]
+            }
+            Kind::LibreWolf => &[
+                ".librewolf",
+                ".config/librewolf/librewolf",
+                ".config/librewolf",
+                ".var/app/io.gitlab.librewolf-community/.librewolf",
+                "Library/Application Support/librewolf",
+            ],
+            Kind::Floorp => &[
+                ".floorp",
+                ".config/floorp",
+                ".var/app/one.ablaze.floorp/.floorp",
+                "Library/Application Support/Floorp",
+            ],
+        };
+        rel.iter().map(|r| h.join(r)).collect()
+    }
+
+    pub fn find_binary(self) -> Option<PathBuf> {
+        for b in self.binaries() {
+            if let Some(p) = which(b) {
+                return Some(p);
+            }
+        }
+        self.mac_apps().iter().map(PathBuf::from).find(|p| p.is_file())
+    }
+}
+
+pub fn which(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| {
+        use std::os::unix::fs::PermissionsExt;
+        p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IniProfile {
+    pub name: String,
+    pub path: PathBuf,
+    pub default: bool,
+}
+
+/// Parse a Firefox-style profiles.ini. Relative paths are resolved against `base`.
+/// The default profile is the one named by an `[Install...]` section if present (that is what
+/// modern Firefox uses), otherwise the profile with `Default=1`.
+pub fn parse_profiles_ini(text: &str, base: &Path) -> Vec<IniProfile> {
+    struct Sec {
+        name: String,
+        kv: Vec<(String, String)>,
+    }
+    let mut secs: Vec<Sec> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            secs.push(Sec { name: line[1..line.len() - 1].trim().to_string(), kv: vec![] });
+        } else if let (Some(sec), Some((k, v))) = (secs.last_mut(), line.split_once('=')) {
+            sec.kv.push((k.trim().to_string(), v.trim().to_string()));
+        }
+    }
+    let get = |s: &Sec, k: &str| s.kv.iter().find(|(kk, _)| kk.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone());
+    let install_defaults: Vec<String> =
+        secs.iter().filter(|s| s.name.starts_with("Install")).filter_map(|s| get(s, "Default")).collect();
+    let mut out = Vec::new();
+    for s in secs.iter().filter(|s| s.name.starts_with("Profile")) {
+        let (Some(name), Some(p)) = (get(s, "Name"), get(s, "Path")) else {
+            continue;
+        };
+        let relative = get(s, "IsRelative").map(|v| v != "0").unwrap_or(true);
+        let path = if relative { base.join(&p) } else { PathBuf::from(&p) };
+        let default = if install_defaults.is_empty() {
+            get(s, "Default").as_deref() == Some("1")
+        } else {
+            install_defaults.iter().any(|d| d == &p)
+        };
+        out.push(IniProfile { name, path, default });
+    }
+    out
+}
+
+#[derive(Debug, Clone)]
+pub struct Profile {
+    pub kind: Kind,
+    pub name: String,
+    pub path: PathBuf,
+    pub default: bool,
+}
+
+/// All profiles of all (or one) Firefox-family browsers on this machine.
+pub fn list_profiles(only: Option<Kind>) -> Vec<Profile> {
+    let mut out = Vec::new();
+    for kind in ALL {
+        if only.is_some_and(|k| k != kind) {
+            continue;
+        }
+        let mut seen = std::collections::HashSet::new();
+        for root in kind.profile_roots() {
+            let ini = root.join("profiles.ini");
+            let Ok(text) = std::fs::read_to_string(&ini) else {
+                continue;
+            };
+            for p in parse_profiles_ini(&text, &root) {
+                let canon = p.path.canonicalize().unwrap_or(p.path.clone());
+                if seen.insert(canon) {
+                    out.push(Profile { kind, name: p.name, path: p.path, default: p.default });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Parse the target of Firefox's `lock` symlink ("127.0.1.1:+12345") into a PID.
+pub fn parse_lock_target(target: &str) -> Option<u32> {
+    target.rsplit_once('+').and_then(|(_, pid)| pid.trim().parse().ok())
+}
+
+fn pid_alive(pid: u32) -> bool {
+    let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+/// PID of the running browser that holds this profile, if any.
+pub fn profile_lock_owner(dir: &Path) -> Option<u32> {
+    let target = std::fs::read_link(dir.join("lock")).ok()?;
+    let pid = parse_lock_target(&target.to_string_lossy())?;
+    pid_alive(pid).then_some(pid)
+}
+
+const AGENT_PREFS: &str = r#"// Written by kitfox for its dedicated agent profile.
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.translations.automaticallyPopup", false);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("datareporting.healthreport.uploadEnabled", false);
+user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
+user_pref("signon.rememberSignons", false);
+user_pref("app.update.auto", false);
+user_pref("zen.welcome-screen.seen", true);
+"#;
+
+fn prepare_agent_profile(dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir).with_context(|| format!("creating profile {}", dir.display()))?;
+    let user_js = dir.join("user.js");
+    if !user_js.exists() {
+        std::fs::write(&user_js, AGENT_PREFS)?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct LaunchOpts {
+    pub browser: Option<Kind>,
+    pub binary: Option<PathBuf>,
+    pub profile: Option<String>,
+    pub profile_dir: Option<PathBuf>,
+    pub url: Option<String>,
+    pub headless: bool,
+    pub port: u16,
+    pub restart: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Launched {
+    pub kind: Kind,
+    pub binary: PathBuf,
+    pub profile: PathBuf,
+    pub profile_label: String,
+    pub agent_profile: bool,
+    pub pid: u32,
+    pub warning: Option<String>,
+}
+
+fn pick_kind(want: Option<Kind>) -> Result<(Kind, PathBuf)> {
+    if let Some(k) = want {
+        return match k.find_binary() {
+            Some(b) => Ok((k, b)),
+            None => bail!("{k} not found on PATH (looked for {}). Pass --binary /path/to/{k}", k.binaries().join(", ")),
+        };
+    }
+    for k in ALL {
+        if let Some(b) = k.find_binary() {
+            return Ok((k, b));
+        }
+    }
+    bail!("no Firefox-family browser found (firefox, zen-browser, librewolf, floorp). Install one or pass --binary")
+}
+
+pub fn port_in_use(port: u16) -> bool {
+    TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(300)).is_ok()
+}
+
+pub fn launch(o: &LaunchOpts) -> Result<Launched> {
+    // 1. browser + profile
+    let (kind, binary, profile, label, agent) = if let Some(name) = &o.profile {
+        let all = list_profiles(o.browser);
+        let hit = all
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+            .or_else(|| all.iter().find(|p| p.path == Path::new(name)));
+        let Some(p) = hit else {
+            let names: Vec<String> = all.iter().map(|p| format!("{} ({})", p.name, p.kind)).collect();
+            bail!(
+                "no profile named {name:?}{}. Known profiles: {}. See `kitfox profiles`",
+                o.browser.map(|k| format!(" for {k}")).unwrap_or_default(),
+                if names.is_empty() { "none".into() } else { names.join(", ") }
+            );
+        };
+        let binary = match &o.binary {
+            Some(b) => b.clone(),
+            None => pick_kind(Some(p.kind))?.1,
+        };
+        (p.kind, binary, p.path.clone(), format!("{} ({})", p.name, p.kind), false)
+    } else {
+        let (kind, binary) = match (&o.binary, o.browser) {
+            (Some(b), k) => (k.unwrap_or(Kind::Firefox), b.clone()),
+            (None, k) => pick_kind(k)?,
+        };
+        let (dir, label) = match &o.profile_dir {
+            Some(d) => (d.clone(), format!("{} (custom dir)", d.display())),
+            // one agent profile per browser family: forks run different Gecko versions
+            // and refuse profiles last opened by a newer one
+            None => {
+                let d = paths::agent_profile_dir()?.join(kind.to_string());
+                (d, "kitfox agent profile".to_string())
+            }
+        };
+        prepare_agent_profile(&dir)?;
+        (kind, binary, dir, label, true)
+    };
+
+    // 2. single-instance check
+    if let Some(pid) = profile_lock_owner(&profile) {
+        if !o.restart {
+            bail!(
+                "profile {label} is already open in a running browser (pid {pid}).\n\
+                 A Firefox profile can only be used by one browser instance at a time, and that \
+                 instance was not started with remote debugging.\n\
+                 Options: close that browser window yourself and run launch again, or pass --restart \
+                 to let kitfox ask it to quit (SIGTERM, your session restore will bring tabs back), \
+                 or use the default agent profile (omit --profile)."
+            );
+        }
+        eprintln!("kitfox: asking pid {pid} to quit so the profile can be reopened with remote debugging...");
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        let t0 = Instant::now();
+        while pid_alive(pid) && t0.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        if pid_alive(pid) {
+            bail!("pid {pid} did not quit within 20 s; close it manually");
+        }
+    }
+
+    // 3. port
+    if port_in_use(o.port) {
+        bail!(
+            "port {} is already in use. If that is a browser with remote debugging, use \
+             `kitfox attach --endpoint 127.0.0.1:{}`; otherwise pick another port with --port",
+            o.port,
+            o.port
+        );
+    }
+
+    // 4. one-time warning for real profiles
+    let warning = if agent { None } else { first_use_warning(&profile)? };
+
+    // 5. spawn detached
+    let log = std::fs::File::create(paths::browser_log()?)?;
+    let mut cmd = Command::new(&binary);
+    cmd.arg("--profile")
+        .arg(&profile)
+        .args(["--no-remote", "--new-instance", "--remote-debugging-port"])
+        .arg(o.port.to_string());
+    if o.headless {
+        cmd.arg("--headless");
+    }
+    cmd.arg(o.url.as_deref().unwrap_or("about:blank"));
+    cmd.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().with_context(|| format!("starting {}", binary.display()))?;
+    let pid = child.id();
+
+    // 6. wait for the remote agent
+    let t0 = Instant::now();
+    loop {
+        if port_in_use(o.port) {
+            break;
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            let tail = log_tail(&paths::browser_log()?, 15);
+            bail!("{} exited ({status}) before opening port {}.\n{tail}", binary.display(), o.port);
+        }
+        if t0.elapsed() > Duration::from_secs(40) {
+            bail!(
+                "{} did not open port {} within 40 s (see {})",
+                binary.display(),
+                o.port,
+                paths::browser_log()?.display()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    Ok(Launched { kind, binary, profile, profile_label: label, agent_profile: agent, pid, warning })
+}
+
+fn first_use_warning(profile: &Path) -> Result<Option<String>> {
+    let marker = paths::data_dir()?.join("warned-profiles.txt");
+    let key = profile.to_string_lossy().to_string();
+    let seen = std::fs::read_to_string(&marker).unwrap_or_default();
+    if seen.lines().any(|l| l == key) {
+        return Ok(None);
+    }
+    std::fs::write(&marker, format!("{seen}{key}\n"))?;
+    Ok(Some(format!(
+        "note: kitfox is driving a real profile ({}). Its cookies, logins and history are reachable by \
+         whatever controls kitfox (your agent). Prefer the default agent profile for untrusted tasks. \
+         (shown once per profile)",
+        profile.display()
+    )))
+}
+
+pub fn log_tail(path: &Path, n: usize) -> String {
+    let s = std::fs::read_to_string(path).unwrap_or_default();
+    let lines: Vec<&str> = s.lines().collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+pub fn terminate(pid: u32, wait: Duration) -> bool {
+    unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    let t0 = Instant::now();
+    while pid_alive(pid) && t0.elapsed() < wait {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if pid_alive(pid) {
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    !pid_alive(pid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INI: &str = "[Install4F96D1932A9F858E]\nDefault=Profiles/abc.default-release\nLocked=1\n\n\
+        [Profile1]\nName=default\nIsRelative=1\nPath=Profiles/xyz.default\nDefault=1\n\n\
+        [Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/abc.default-release\n\n\
+        [Profile2]\nName=Work Stuff\nIsRelative=0\nPath=/data/ff/work\n\n\
+        [General]\nStartWithLastProfile=1\nVersion=2\n";
+
+    #[test]
+    fn profiles_ini_install_default_wins() {
+        let p = parse_profiles_ini(INI, Path::new("/home/u/.mozilla/firefox"));
+        assert_eq!(p.len(), 3);
+        assert_eq!(p[0].name, "default");
+        assert!(!p[0].default, "Install section overrides Default=1");
+        assert_eq!(p[1].path, PathBuf::from("/home/u/.mozilla/firefox/Profiles/abc.default-release"));
+        assert!(p[1].default);
+        assert_eq!(p[2].name, "Work Stuff");
+        assert_eq!(p[2].path, PathBuf::from("/data/ff/work"));
+    }
+
+    #[test]
+    fn profiles_ini_legacy_default_and_junk() {
+        let ini = "; comment\n[General]\nVersion=2\n[Profile0]\nName=a\nPath=a.x\nDefault=1\n[Profile1]\nName=broken\n";
+        let p = parse_profiles_ini(ini, Path::new("/r"));
+        assert_eq!(p, vec![IniProfile { name: "a".into(), path: "/r/a.x".into(), default: true }]);
+    }
+
+    #[test]
+    fn zen_style_ini() {
+        // Zen's profiles.ini (spaces in names, install section)
+        let ini = "[Profile0]\nName=Default (release)\nIsRelative=1\nPath=krh65tp8.Default (release)\n\
+                   [Install2D7D]\nDefault=krh65tp8.Default (release)\nLocked=1\n";
+        let p = parse_profiles_ini(ini, Path::new("/z"));
+        assert!(p[0].default);
+        assert_eq!(p[0].path, PathBuf::from("/z/krh65tp8.Default (release)"));
+    }
+
+    #[test]
+    fn lock_target() {
+        assert_eq!(parse_lock_target("127.0.1.1:+12345"), Some(12345));
+        assert_eq!(parse_lock_target("garbage"), None);
+    }
+
+    #[test]
+    fn kinds_parse() {
+        assert_eq!("Zen".parse::<Kind>().unwrap(), Kind::Zen);
+        assert!("chrome".parse::<Kind>().is_err());
+    }
+}

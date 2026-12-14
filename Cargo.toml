@@ -1,0 +1,30 @@
+[package]
+name = "kitfox"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Drive Firefox, Zen, LibreWolf and Floorp over WebDriver BiDi with token-cheap text snapshots and an agent cursor overlay"
+license = "MIT"
+readme = "README.md"
+keywords = ["firefox", "webdriver-bidi", "browser-automation", "mcp", "agent"]
+categories = ["command-line-utilities", "web-programming", "development-tools::testing"]
+exclude = ["docs/*.mp4", "docs/*.gif"]
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+clap = { version = "4.6", features = ["derive", "env"] }
+dirs = "7.0.0"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+libc = "0.2.191"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "signal", "sync", "process", "fs", "io-std"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3
+panic = "abort"
