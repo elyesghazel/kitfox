@@ -62,6 +62,15 @@ pub struct BenchReport {
     pub screenshot_png: ImageResult,
 }
 
+/// "87% fewer" / "14% more": how a text cost compares to an image cost.
+pub fn compare(text: u64, img: u64) -> String {
+    if img == 0 {
+        return "n/a".into();
+    }
+    let pct = 100.0 * (text as f64 - img as f64) / img as f64;
+    if pct <= 0.0 { format!("{:.0}% fewer", -pct) } else { format!("{:.0}% more", pct) }
+}
+
 impl BenchReport {
     pub fn screens(&self) -> u64 {
         if self.viewport.1 == 0 {
@@ -75,9 +84,7 @@ impl BenchReport {
         let vp_tok = text_tokens(self.snapshot_viewport.chars);
         let full_tok = text_tokens(self.snapshot_full.chars);
         let screens = self.screens();
-        let saving = |text: u64, img: u64| {
-            if img == 0 { 0.0 } else { 100.0 * (1.0 - text as f64 / img as f64) }
-        };
+        let saving = |text: u64, img: u64| compare(text, img);
         let mut o = String::new();
         let _ = writeln!(o, "page:     {} ({})", self.title, self.url);
         let _ = writeln!(
@@ -114,14 +121,14 @@ impl BenchReport {
         let _ = writeln!(o);
         let _ = writeln!(
             o,
-            "estimate: viewport snapshot uses {:.0}% fewer tokens than one screenshot ({} vs {})",
+            "estimate: viewport snapshot uses {} tokens than one screenshot ({} vs {})",
             saving(vp_tok, shot_tok),
             vp_tok,
             shot_tok
         );
         let _ = writeln!(
             o,
-            "estimate: full-page snapshot vs {} screenshots to see the whole page: {:.0}% fewer ({} vs {})",
+            "estimate: full-page snapshot vs {} screenshots to see the whole page: {} ({} vs {})",
             screens,
             saving(full_tok, shot_tok * screens),
             full_tok,
@@ -138,7 +145,7 @@ impl BenchReport {
         );
         let _ = writeln!(
             o,
-            "(token counts are estimates: image = ceil(w*h/750), text = chars/3.2; snapshot output was capped by --max-chars 0 = none)"
+            "(token counts are estimates: image = ceil(w*h/750), text = chars/3.2; snapshots measured uncapped)"
         );
         o
     }
@@ -147,6 +154,13 @@ impl BenchReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compare_wording() {
+        assert_eq!(compare(60, 1229), "95% fewer");
+        assert_eq!(compare(1403, 1229), "14% more");
+        assert_eq!(compare(5, 0), "n/a");
+    }
 
     #[test]
     fn estimates() {
