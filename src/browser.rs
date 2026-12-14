@@ -258,21 +258,119 @@ pub struct Launched {
     pub agent_profile: bool,
     pub pid: u32,
     pub warning: Option<String>,
+    /// Set when `--browser auto` made the choice: which browser and why, in one line.
+    pub picked: Option<String>,
 }
 
-fn pick_kind(want: Option<Kind>) -> Result<(Kind, PathBuf)> {
+/// Order used when nothing else decides: Zen first because it is the least likely to be installed
+/// by accident, then the usual suspects.
+pub const PREFERENCE: [Kind; 4] = [Kind::Zen, Kind::Firefox, Kind::LibreWolf, Kind::Floorp];
+
+/// Why `--browser auto` picked a browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickReason {
+    SystemDefault,
+    Running,
+    FirstInstalled,
+}
+
+impl fmt::Display for PickReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            PickReason::SystemDefault => "it is the system default browser",
+            PickReason::Running => "it is already running",
+            PickReason::FirstInstalled => "it is the first installed (order: zen, firefox, librewolf, floorp)",
+        })
+    }
+}
+
+/// Map a desktop-file name such as `zen.desktop`, `zen-browser.desktop`, `firefox_firefox.desktop`
+/// or `app.zen_browser.zen.desktop` to a Firefox-family browser.
+pub fn kind_from_desktop(name: &str) -> Option<Kind> {
+    let n = name.trim().trim_end_matches(".desktop").to_ascii_lowercase();
+    // check the more specific names first: "librewolf" and "floorp" never contain "zen" or "firefox"
+    if n.contains("librewolf") {
+        Some(Kind::LibreWolf)
+    } else if n.contains("floorp") {
+        Some(Kind::Floorp)
+    } else if n.contains("zen") {
+        Some(Kind::Zen)
+    } else if n.contains("firefox") {
+        Some(Kind::Firefox)
+    } else {
+        None
+    }
+}
+
+/// Map a process name (`ps -o comm`) to a Firefox-family browser.
+pub fn kind_from_process(comm: &str) -> Option<Kind> {
+    match comm.trim() {
+        "zen-bin" | "zen" | "zen-browser" | "zen-beta" => Some(Kind::Zen),
+        "firefox" | "firefox-bin" | "firefox-esr" | "firefox-developer-edition" | "firefox-nightly" => {
+            Some(Kind::Firefox)
+        }
+        "librewolf" | "librewolf-bin" => Some(Kind::LibreWolf),
+        "floorp" | "floorp-bin" => Some(Kind::Floorp),
+        _ => None,
+    }
+}
+
+/// The ordering rule for `--browser auto`, with every input passed in so it can be tested:
+/// (a) the system default browser if it is an installed Firefox-family browser,
+/// (b) else one that is running now (in `PREFERENCE` order),
+/// (c) else the first installed in `PREFERENCE` order.
+pub fn choose_auto(default: Option<Kind>, running: &[Kind], installed: &[Kind]) -> Option<(Kind, PickReason)> {
+    if let Some(k) = default.filter(|k| installed.contains(k)) {
+        return Some((k, PickReason::SystemDefault));
+    }
+    if let Some(k) = PREFERENCE.iter().find(|k| running.contains(k) && installed.contains(k)) {
+        return Some((*k, PickReason::Running));
+    }
+    PREFERENCE.iter().find(|k| installed.contains(k)).map(|k| (*k, PickReason::FirstInstalled))
+}
+
+fn run_text(prog: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new(prog).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !s.is_empty()).then_some(s)
+}
+
+/// The desktop file of the system's default web browser, if the system can tell.
+fn system_default_desktop() -> Option<String> {
+    run_text("xdg-settings", &["get", "default-web-browser"])
+        .or_else(|| run_text("xdg-mime", &["query", "default", "x-scheme-handler/https"]))
+}
+
+fn running_kinds() -> Vec<Kind> {
+    let Some(ps) = run_text("ps", &["-axo", "comm="]) else {
+        return vec![];
+    };
+    let mut out: Vec<Kind> = Vec::new();
+    for k in ps.lines().filter_map(kind_from_process) {
+        if !out.contains(&k) {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// Pick a browser. With `want` set that browser must exist; otherwise see `choose_auto`.
+/// The returned reason is only set for automatic picks.
+fn pick_kind(want: Option<Kind>) -> Result<(Kind, PathBuf, Option<PickReason>)> {
     if let Some(k) = want {
         return match k.find_binary() {
-            Some(b) => Ok((k, b)),
+            Some(b) => Ok((k, b, None)),
             None => bail!("{k} not found on PATH (looked for {}). Pass --binary /path/to/{k}", k.binaries().join(", ")),
         };
     }
-    for k in ALL {
-        if let Some(b) = k.find_binary() {
-            return Ok((k, b));
-        }
+    let installed: Vec<Kind> = ALL.into_iter().filter(|k| k.find_binary().is_some()).collect();
+    let default = system_default_desktop().as_deref().and_then(kind_from_desktop);
+    match choose_auto(default, &running_kinds(), &installed) {
+        Some((k, why)) => Ok((k, k.find_binary().expect("installed"), Some(why))),
+        None => bail!(
+            "no Firefox-family browser found (firefox, zen-browser, librewolf, floorp). Install one or pass --binary"
+        ),
     }
-    bail!("no Firefox-family browser found (firefox, zen-browser, librewolf, floorp). Install one or pass --binary")
 }
 
 pub fn port_in_use(port: u16) -> bool {
@@ -281,6 +379,7 @@ pub fn port_in_use(port: u16) -> bool {
 
 pub fn launch(o: &LaunchOpts) -> Result<Launched> {
     // 1. browser + profile
+    let mut picked = None;
     let (kind, binary, profile, label, agent) = if let Some(name) = &o.profile {
         let all = list_profiles(o.browser);
         let hit = all
@@ -303,7 +402,11 @@ pub fn launch(o: &LaunchOpts) -> Result<Launched> {
     } else {
         let (kind, binary) = match (&o.binary, o.browser) {
             (Some(b), k) => (k.unwrap_or(Kind::Firefox), b.clone()),
-            (None, k) => pick_kind(k)?,
+            (None, k) => {
+                let (kind, binary, why) = pick_kind(k)?;
+                picked = why.map(|w| format!("picked {kind} ({}): {w}", binary.display()));
+                (kind, binary)
+            }
         };
         let (dir, label) = match &o.profile_dir {
             Some(d) => (d.clone(), format!("{} (custom dir)", d.display())),
@@ -395,7 +498,7 @@ pub fn launch(o: &LaunchOpts) -> Result<Launched> {
         }
         std::thread::sleep(Duration::from_millis(150));
     }
-    Ok(Launched { kind, binary, profile, profile_label: label, agent_profile: agent, pid, warning })
+    Ok(Launched { kind, binary, profile, profile_label: label, agent_profile: agent, pid, warning, picked })
 }
 
 fn first_use_warning(profile: &Path) -> Result<Option<String>> {
@@ -476,6 +579,67 @@ mod tests {
     fn lock_target() {
         assert_eq!(parse_lock_target("127.0.1.1:+12345"), Some(12345));
         assert_eq!(parse_lock_target("garbage"), None);
+    }
+
+    fn k(list: &[Kind]) -> Vec<Kind> {
+        list.to_vec()
+    }
+
+    #[test]
+    fn desktop_names_map_to_kinds() {
+        for (n, want) in [
+            ("zen.desktop", Some(Kind::Zen)),
+            ("zen-browser.desktop", Some(Kind::Zen)),
+            ("app.zen_browser.zen.desktop", Some(Kind::Zen)),
+            ("firefox.desktop", Some(Kind::Firefox)),
+            ("org.mozilla.firefox.desktop\n", Some(Kind::Firefox)),
+            ("firefox_firefox.desktop", Some(Kind::Firefox)),
+            ("librewolf.desktop", Some(Kind::LibreWolf)),
+            ("floorp.desktop", Some(Kind::Floorp)),
+            ("one.ablaze.floorp.desktop", Some(Kind::Floorp)),
+            ("chromium.desktop", None),
+            ("google-chrome.desktop", None),
+            ("", None),
+        ] {
+            assert_eq!(kind_from_desktop(n), want, "{n:?}");
+        }
+    }
+
+    #[test]
+    fn process_names_map_to_kinds() {
+        assert_eq!(kind_from_process("zen-bin"), Some(Kind::Zen));
+        assert_eq!(kind_from_process(" firefox "), Some(Kind::Firefox));
+        assert_eq!(kind_from_process("bash"), None);
+    }
+
+    #[test]
+    fn auto_prefers_system_default() {
+        let all = k(&[Kind::Firefox, Kind::Zen]);
+        assert_eq!(
+            choose_auto(Some(Kind::Zen), &k(&[Kind::Firefox]), &all),
+            Some((Kind::Zen, PickReason::SystemDefault))
+        );
+    }
+
+    #[test]
+    fn auto_skips_default_that_is_not_installed() {
+        let got = choose_auto(Some(Kind::Floorp), &[], &k(&[Kind::Firefox, Kind::Zen]));
+        assert_eq!(got, Some((Kind::Zen, PickReason::FirstInstalled)));
+    }
+
+    #[test]
+    fn auto_then_running_then_installed_order() {
+        let all = k(&[Kind::Firefox, Kind::Zen, Kind::LibreWolf]);
+        assert_eq!(choose_auto(None, &k(&[Kind::LibreWolf]), &all), Some((Kind::LibreWolf, PickReason::Running)));
+        // two running: preference order decides
+        assert_eq!(choose_auto(None, &k(&[Kind::Firefox, Kind::Zen]), &all), Some((Kind::Zen, PickReason::Running)));
+        // a running browser that is not installed (flatpak, odd path) is ignored
+        assert_eq!(choose_auto(None, &k(&[Kind::Floorp]), &all), Some((Kind::Zen, PickReason::FirstInstalled)));
+        assert_eq!(
+            choose_auto(None, &[], &k(&[Kind::Floorp, Kind::Firefox])),
+            Some((Kind::Firefox, PickReason::FirstInstalled))
+        );
+        assert_eq!(choose_auto(None, &[], &[]), None);
     }
 
     #[test]

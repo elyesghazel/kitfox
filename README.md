@@ -129,6 +129,11 @@ with a `[... truncated ...]` line that says how to see more.
 
 ## Profiles and safety
 
+- **Which browser.** `launch --browser auto` (the default) picks, in this order: (1) your system default
+  browser, from `xdg-settings get default-web-browser` or `xdg-mime query default x-scheme-handler/https`, if it
+  is Zen, Firefox, LibreWolf or Floorp and installed; (2) a Firefox-family browser that is running right now;
+  (3) the first installed of zen, firefox, librewolf, floorp. `launch` prints the pick and the reason in its
+  first line. Pass `--browser NAME` to override.
 - **Own profile by default.** `launch` uses `~/.local/share/kitfox/profile/<browser>`, a profile only kitfox
   uses. Log in there once and the cookies stay for the next session.
 - **Real profiles on request.** `--profile NAME` uses one of yours (see `kitfox profiles`). The first time,

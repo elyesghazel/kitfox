@@ -93,6 +93,9 @@ pub async fn launch(a: LaunchArgs) -> Result<String> {
         if a.headless { ", headless" } else { "" },
         if overlay { "on" } else { "off" }
     );
+    if let Some(p) = l.picked {
+        out = format!("{p}\n{out}");
+    }
     if let Some(w) = l.warning {
         out.push('\n');
         out.push_str(&w);
