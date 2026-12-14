@@ -63,9 +63,9 @@ d = ImageDraw.Draw(im)
 bold = "/home/elyes/.local/share/fonts/JetBrainsMonoNF/JetBrainsMonoNerdFont-Bold.ttf"
 reg = "/home/elyes/.local/share/fonts/JetBrainsMonoNF/JetBrainsMonoNerdFont-Medium.ttf"
 d.text((520, 200), "kitfox", font=ImageFont.truetype(bold, 120), fill="#f4f1ee")
-d.text((524, 345), "Drive Firefox, Zen and friends", font=ImageFont.truetype(reg, 31), fill="#ff8a4c")
-d.text((524, 392), "from the CLI over WebDriver BiDi.", font=ImageFont.truetype(reg, 31), fill="#ff8a4c")
-d.text((524, 470), "text snapshots, not screenshots", font=ImageFont.truetype(reg, 26), fill="#9a938d")
+d.text((524, 345), "Watch your agent browse.", font=ImageFont.truetype(reg, 31), fill="#ff8a4c")
+d.text((524, 392), "Up to 94% fewer tokens,", font=ImageFont.truetype(reg, 31), fill="#ff8a4c")
+d.text((524, 439), "3-5x faster page reads.", font=ImageFont.truetype(reg, 31), fill="#ff8a4c")
 im.save(ROOT / "docs" / "social.png")
 
 # preview sheet for checking the pixel art

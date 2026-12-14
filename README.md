@@ -1,11 +1,13 @@
 <p align="center"><img src="assets/logo.svg" width="128" alt="kitfox, a pixel-art fox head"></p>
 <h1 align="center">kitfox</h1>
-<p align="center"><b>Let an AI agent drive Firefox, Zen, LibreWolf or Floorp from the command line.</b><br>
-Text snapshots instead of screenshots. Native WebDriver BiDi. One Rust binary.</p>
+<p align="center"><b>Watch your agent browse. Up to 94% fewer tokens, 3-5x faster page reads.</b><br>
+A text-snapshot CLI for Firefox, Zen, LibreWolf and Floorp over native WebDriver BiDi,<br>
+with a visible agent cursor and a safe profile by default. One Rust binary.</p>
 <p align="center">
 <img src="https://img.shields.io/badge/license-MIT-ff8a4c" alt="MIT license">
 <img src="https://img.shields.io/badge/rust-1.88%2B-ff8a4c" alt="Rust 1.88+">
 <img src="https://img.shields.io/badge/tokens-up%20to%2094%25%20fewer%20than%20screenshots-ff8a4c" alt="up to 94% fewer tokens than screenshots">
+<img src="https://img.shields.io/badge/page%20reads-3--5x%20faster-ff8a4c" alt="page reads 3 to 5 times faster than screenshots">
 </p>
 
 <p align="center"><img src="docs/2048.gif" width="560" alt="An agent plays 2048 through kitfox, with its own cursor and captions drawn into the page"></p>
@@ -217,6 +219,21 @@ Both clips were recorded with `kitfox record` against a real browser, driven by 
   page has no link to Japan or Tokyo. It does link to Katsushika Hokusai. Hokusai was born in Edo, the old name of Tokyo. His infobox reads
   `(Present-day [Tokyo @e47], Japan)`, so the agent clicked `@e47`. That is 2 clicks, the minimum without a
   direct link.
+
+## Alternatives
+
+kitfox is not the only way to give an agent a browser. Honest pointers, as of December 2026:
+
+| Project | Good if you want | How kitfox differs |
+|---|---|---|
+| [agent-browser](https://github.com/vercel-labs/agent-browser) (Vercel) | the most popular CLI with refs, Chrome first, with a Firefox engine | kitfox is Firefox-family first, picks real profiles, shows a visible agent overlay and records on Firefox |
+| [Mozilla's Firefox MCP server](https://github.com/mozilla/firefox-mcp) | the official, MCP-only route (Node, Selenium) | kitfox is a single binary with a CLI as well as MCP |
+| [browser-control](https://github.com/rickardp/browser-control) | a Rust CLI and MCP server over CDP and BiDi | kitfox adds the overlay, recording and profile handling |
+| [foxhand](https://github.com/hamb1y/foxhand) | your real signed-in Firefox tabs through an extension, with an AI cursor | kitfox needs no extension and drives its own profile over BiDi |
+
+What kitfox adds on top: a watchable overlay (second cursor, ring, captions), built-in recording, a safe agent
+profile with `--profile` to pick a real one, and Zen, LibreWolf and Floorp as first-class browsers. The token and
+speed gains are against screenshots, not against other text-snapshot tools.
 
 ## Browser support
 
