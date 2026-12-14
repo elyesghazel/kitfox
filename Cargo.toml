@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.88"
 description = "Drive Firefox, Zen, LibreWolf and Floorp over WebDriver BiDi with token-cheap text snapshots and an agent cursor overlay"
 license = "MIT"
+repository = "https://github.com/elyesghazel/kitfox"
 readme = "README.md"
 keywords = ["firefox", "webdriver-bidi", "browser-automation", "mcp", "agent"]
 categories = ["command-line-utilities", "web-programming", "development-tools::testing"]
