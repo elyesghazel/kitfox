@@ -209,11 +209,13 @@ Both clips were recorded with `kitfox record` against a real browser, driven by 
 - **2048** ([docs/2048.mp4](docs/2048.mp4), 44 s). `examples/play_2048.rs` reads the board with an `eval`
   request and presses arrow keys, both through the daemon socket. It uses a small expectimax search, and the overlay
   shows each move.
-- **Wikipedia race** ([docs/wikipedia-race.mp4](docs/wikipedia-race.mp4), idle time cut). Go from
+- **Wikipedia race** ([docs/wikipedia-race.mp4](docs/wikipedia-race.mp4), 23 s). Go from
   [Octopus](https://en.wikipedia.org/wiki/Octopus) to [Tokyo](https://en.wikipedia.org/wiki/Tokyo), clicking
-  links only. An agent (Claude) played it from `kitfox snapshot` output alone, one hop at a time. The Octopus
+  links only. An agent (Claude) played it from `kitfox snapshot` output alone, one hop at a time. Wikipedia
+  opens with a fundraising banner, so the first move is a click on its `Close` button (`@e7` in the snapshot);
+  the clip starts right after that. The Octopus
   page has no link to Japan or Tokyo. It does link to Katsushika Hokusai. Hokusai was born in Edo, the old name of Tokyo. His infobox reads
-  `(Present-day [Tokyo @e39], Japan)`, so the agent clicked `@e39`. That is 2 clicks, the minimum without a
+  `(Present-day [Tokyo @e47], Japan)`, so the agent clicked `@e47`. That is 2 clicks, the minimum without a
   direct link.
 
 ## Browser support
