@@ -444,6 +444,9 @@ pub fn launch(o: &LaunchOpts) -> Result<Launched> {
         }
     }
 
+    // 2b. a lock left behind by a killed browser: clean it, but only if nothing uses the profile
+    clean_stale_lock(&profile);
+
     // 3. port
     if port_in_use(o.port) {
         bail!(
@@ -478,27 +481,111 @@ pub fn launch(o: &LaunchOpts) -> Result<Launched> {
     let mut child = cmd.spawn().with_context(|| format!("starting {}", binary.display()))?;
     let pid = child.id();
 
-    // 6. wait for the remote agent
+    // 6. wait for the remote agent. A status-0 exit of the spawned process is not a failure:
+    // Firefox-family browsers re-exec themselves (crash recovery, first-run restarts).
     let t0 = Instant::now();
+    let mut exited = None;
     loop {
-        if port_in_use(o.port) {
-            break;
+        if exited.is_none() {
+            exited = child.try_wait().ok().flatten();
         }
-        if let Ok(Some(status)) = child.try_wait() {
-            let tail = log_tail(&paths::browser_log()?, 15);
-            bail!("{} exited ({status}) before opening port {}.\n{tail}", binary.display(), o.port);
+        let step =
+            wait_step(port_in_use(o.port), exited.map(|s| (s.success(), s.to_string())), t0.elapsed(), LAUNCH_TIMEOUT);
+        match step {
+            WaitStep::Ready => break,
+            WaitStep::Wait => std::thread::sleep(Duration::from_millis(150)),
+            WaitStep::Exited(status) => {
+                let tail = log_tail(&paths::browser_log()?, 15);
+                bail!("{} exited ({status}) before opening port {}.\n{tail}", binary.display(), o.port);
+            }
+            WaitStep::TimedOut => {
+                let tail = log_tail(&paths::browser_log()?, 15);
+                bail!(
+                    "{} did not open port {} within {} s{}.\n\
+                     hint: another instance may hold the profile (stale lock). Run `kitfox stop`, check that no \
+                     browser uses {}, and look for {}/.parentlock. Full log: {}\n{tail}",
+                    binary.display(),
+                    o.port,
+                    LAUNCH_TIMEOUT.as_secs(),
+                    if exited.is_some() {
+                        " (the spawned process had already exited with status 0 and re-exec'd)"
+                    } else {
+                        ""
+                    },
+                    profile.display(),
+                    profile.display(),
+                    paths::browser_log()?.display()
+                );
+            }
         }
-        if t0.elapsed() > Duration::from_secs(40) {
-            bail!(
-                "{} did not open port {} within 40 s (see {})",
-                binary.display(),
-                o.port,
-                paths::browser_log()?.display()
-            );
-        }
-        std::thread::sleep(Duration::from_millis(150));
     }
+    // if the spawned process re-exec'd, the browser that now owns the profile has another pid
+    let pid = if exited.is_some() { profile_lock_owner(&profile).unwrap_or(pid) } else { pid };
     Ok(Launched { kind, binary, profile, profile_label: label, agent_profile: agent, pid, warning, picked })
+}
+
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(40);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WaitStep {
+    /// The debugging port is open.
+    Ready,
+    /// Keep polling.
+    Wait,
+    /// The spawned process failed (non-zero exit or killed by a signal): stop at once.
+    Exited(String),
+    /// The port never opened within the timeout.
+    TimedOut,
+}
+
+/// What to do next while waiting for the port. `exited` is `(success, description)` of the spawned
+/// process once it ended. Success keeps polling because the browser may have re-exec'd itself.
+pub fn wait_step(port_open: bool, exited: Option<(bool, String)>, elapsed: Duration, timeout: Duration) -> WaitStep {
+    if port_open {
+        return WaitStep::Ready;
+    }
+    if let Some((success, desc)) = exited
+        && !success
+    {
+        return WaitStep::Exited(desc);
+    }
+    if elapsed > timeout { WaitStep::TimedOut } else { WaitStep::Wait }
+}
+
+/// A profile lock may be removed only when its recorded owner is gone and no process mentions the
+/// profile directory on its command line (`own_pid` is skipped: we may have been given the path).
+pub fn lock_is_stale(owner_alive: bool, processes: &[(u32, String)], dir: &Path, own_pid: u32) -> bool {
+    let d = dir.to_string_lossy();
+    !owner_alive && !processes.iter().any(|(pid, cmd)| *pid != own_pid && cmd.contains(d.as_ref()))
+}
+
+fn process_list() -> Vec<(u32, String)> {
+    let Some(ps) = run_text("ps", &["-axww", "-o", "pid=,args="]) else {
+        return vec![];
+    };
+    ps.lines()
+        .filter_map(|l| {
+            let l = l.trim_start();
+            let (pid, cmd) = l.split_once(char::is_whitespace)?;
+            Some((pid.parse().ok()?, cmd.trim().to_string()))
+        })
+        .collect()
+}
+
+/// Remove `lock` and `.parentlock` left behind by a killed browser. Never touches a live profile.
+fn clean_stale_lock(dir: &Path) {
+    let lock = dir.join("lock");
+    let parent = dir.join(".parentlock");
+    if lock.symlink_metadata().is_err() && !parent.exists() {
+        return;
+    }
+    let owner_alive = profile_lock_owner(dir).is_some();
+    if lock_is_stale(owner_alive, &process_list(), dir, std::process::id()) {
+        if lock.symlink_metadata().is_ok() {
+            let _ = std::fs::remove_file(&lock);
+        }
+        let _ = std::fs::remove_file(&parent);
+    }
 }
 
 fn first_use_warning(profile: &Path) -> Result<Option<String>> {
@@ -640,6 +727,35 @@ mod tests {
             Some((Kind::Firefox, PickReason::FirstInstalled))
         );
         assert_eq!(choose_auto(None, &[], &[]), None);
+    }
+
+    const T: Duration = Duration::from_secs(40);
+
+    #[test]
+    fn wait_status_zero_exit_keeps_polling() {
+        let zero = Some((true, "exit status: 0".to_string()));
+        assert_eq!(wait_step(false, zero.clone(), Duration::from_secs(1), T), WaitStep::Wait);
+        assert_eq!(wait_step(false, zero.clone(), Duration::from_secs(41), T), WaitStep::TimedOut);
+        assert_eq!(wait_step(true, zero, Duration::from_secs(3), T), WaitStep::Ready);
+    }
+
+    #[test]
+    fn wait_nonzero_exit_fails_fast() {
+        let bad = Some((false, "exit status: 1".to_string()));
+        assert_eq!(wait_step(false, bad, Duration::from_millis(200), T), WaitStep::Exited("exit status: 1".into()));
+        assert_eq!(wait_step(false, None, Duration::from_secs(5), T), WaitStep::Wait);
+    }
+
+    #[test]
+    fn stale_lock_only_when_unused() {
+        let dir = Path::new("/home/u/.local/share/kitfox/profile/zen");
+        let other = vec![(10, "/usr/bin/zen --profile /home/u/.zen/default".to_string())];
+        assert!(lock_is_stale(false, &other, dir, 99));
+        let user = vec![(10, format!("zen-bin --profile {} --no-remote", dir.display()))];
+        assert!(!lock_is_stale(false, &user, dir, 99), "a process uses the profile");
+        assert!(!lock_is_stale(true, &[], dir, 99), "lock owner is alive");
+        // our own command line mentions the dir (kitfox launch --profile-dir ...): not a user
+        assert!(lock_is_stale(false, &[(99, format!("kitfox launch --profile-dir {}", dir.display()))], dir, 99));
     }
 
     #[test]

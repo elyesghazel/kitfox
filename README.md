@@ -241,6 +241,12 @@ idle timeout and on SIGTERM, SIGINT or SIGHUP.
 **"port 9222 is busy"**. Something already listens there. If it is a browser with remote debugging, use
 `kitfox attach`. Otherwise pick another port with `launch --port 9333`.
 
+**"did not open port 9222 within 40 s"**. Firefox-family browsers sometimes restart themselves right after
+start (crash recovery, first run), so `launch` keeps waiting even when the first process exits with status 0,
+and only fails fast on a non-zero exit. A lock left by a killed browser is removed on the next `launch`, but
+only when no process uses that profile. If it still times out, the error shows the tail of the browser log;
+check for another browser holding the profile (`.parentlock`) and run `kitfox stop`.
+
 **"kitfox is not running"**. No session yet. Run `kitfox launch` or `kitfox attach`. The daemon log is at
 `$XDG_RUNTIME_DIR/kitfox/daemon.log`, the browser's output at `browser.log` next to it.
 
