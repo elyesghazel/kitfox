@@ -32,8 +32,8 @@ pub struct Config {
     pub viewport: Option<(u32, u32)>,
     pub dpr: Option<f64>,
     pub idle_timeout: Duration,
-    /// The browser was launched with a start URL: wait for its tab before picking one.
-    pub start_url: bool,
+    /// Open this page once the session is up (`launch --url`).
+    pub start_url: Option<String>,
 }
 
 struct Shared {
@@ -158,22 +158,7 @@ impl<B: Backend> Daemon<B> {
         }
     }
 
-    /// After `launch --url`, the page's tab may appear a moment after the remote agent is up.
-    async fn wait_for_start_page(&self) {
-        let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_secs(10) {
-            match self.b.tabs().await {
-                Ok(tabs) if tabs.iter().any(|t| t.url != "about:blank") => return,
-                Err(_) => return,
-                _ => tokio::time::sleep(Duration::from_millis(150)).await,
-            }
-        }
-    }
-
     async fn init(&self) -> Result<()> {
-        if self.cfg.start_url {
-            self.wait_for_start_page().await;
-        }
         let tab = self.pick_tab().await?;
         self.shared.lock().unwrap().tab = tab.clone();
         if let Some((w, h)) = self.cfg.viewport {
@@ -181,6 +166,14 @@ impl<B: Backend> Daemon<B> {
         }
         if self.cfg.overlay {
             self.overlay_on(&tab).await?;
+        }
+        // `launch --url` lands here rather than on the browser's command line: Zen opens a
+        // command-line URL in a small "Little Zen" popup window instead of a normal one.
+        if let Some(url) = &self.cfg.start_url {
+            self.b
+                .navigate(&tab, &normalize_url(url), Duration::from_secs(30))
+                .await
+                .context("opening the start page")?;
         }
         Ok(())
     }

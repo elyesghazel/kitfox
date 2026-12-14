@@ -224,12 +224,15 @@ user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 user_pref("signon.rememberSignons", false);
 user_pref("app.update.auto", false);
 user_pref("zen.welcome-screen.seen", true);
+user_pref("browser.startup.page", 0);
+user_pref("browser.startup.homepage", "about:blank");
 "#;
 
 fn prepare_agent_profile(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating profile {}", dir.display()))?;
     let user_js = dir.join("user.js");
-    if !user_js.exists() {
+    // kitfox owns this profile, so keep its prefs current
+    if std::fs::read_to_string(&user_js).ok().as_deref() != Some(AGENT_PREFS) {
         std::fs::write(&user_js, AGENT_PREFS)?;
     }
     Ok(())
@@ -241,7 +244,6 @@ pub struct LaunchOpts {
     pub binary: Option<PathBuf>,
     pub profile: Option<String>,
     pub profile_dir: Option<PathBuf>,
-    pub url: Option<String>,
     pub headless: bool,
     pub port: u16,
     pub restart: bool,
@@ -362,7 +364,7 @@ pub fn launch(o: &LaunchOpts) -> Result<Launched> {
     if o.headless {
         cmd.arg("--headless");
     }
-    cmd.arg(o.url.as_deref().unwrap_or("about:blank"));
+    // No URL argument: Zen would open it in a "Little Zen" popup. The daemon navigates instead.
     cmd.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
     unsafe {
         cmd.pre_exec(|| {

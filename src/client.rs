@@ -128,8 +128,8 @@ pub async fn start_daemon(a: &AutoStart) -> Result<()> {
         if let Some(d) = s.dpr {
             cmd.arg("--dpr").arg(d.to_string());
         }
-        if s.start_url.is_some() {
-            cmd.arg("--start-url");
+        if let Some(u) = &s.start_url {
+            cmd.arg("--start-url").arg(u);
         }
     }
     if let Some(t) = a.idle_timeout {

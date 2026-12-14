@@ -57,7 +57,6 @@ pub async fn launch(a: LaunchArgs) -> Result<String> {
         binary: a.binary.clone(),
         profile: a.profile.clone(),
         profile_dir: a.profile_dir.clone(),
-        url: a.url.clone(),
         headless: a.headless,
         port: a.port,
         restart: a.restart,

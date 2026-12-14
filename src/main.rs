@@ -202,7 +202,7 @@ enum Cmd {
         #[arg(long, env = "KITFOX_IDLE_TIMEOUT", default_value_t = 1800)]
         idle_timeout: u64,
         #[arg(long)]
-        start_url: bool,
+        start_url: Option<String>,
     },
 }
 

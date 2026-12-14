@@ -1,7 +1,16 @@
-# kitfox
+<p align="center"><img src="assets/logo.svg" width="128" alt="kitfox, a pixel-art fox head"></p>
+<h1 align="center">kitfox</h1>
+<p align="center"><b>Let an AI agent drive Firefox, Zen, LibreWolf or Floorp from the command line.</b><br>
+Text snapshots instead of screenshots. Native WebDriver BiDi. One Rust binary.</p>
+<p align="center">
+<img src="https://img.shields.io/badge/license-MIT-ff8a4c" alt="MIT license">
+<img src="https://img.shields.io/badge/rust-1.88%2B-ff8a4c" alt="Rust 1.88+">
+<img src="https://img.shields.io/badge/tokens-up%20to%2094%25%20fewer%20than%20screenshots-ff8a4c" alt="up to 94% fewer tokens than screenshots">
+</p>
 
-Let an AI agent drive Firefox, Zen, LibreWolf or Floorp from the command line, over the browser's native
-WebDriver BiDi protocol. No Selenium, no geckodriver, no Node.
+<p align="center"><img src="docs/2048.gif" width="560" alt="An agent plays 2048 through kitfox, with its own cursor and captions drawn into the page"></p>
+
+kitfox talks to the browser's native WebDriver BiDi protocol: no Selenium, no geckodriver, no Node.
 
 kitfox gives the agent a compact text snapshot of the page instead of a screenshot. Every interactive element
 gets a ref like `@e12` that the next command can click or type into. An optional overlay draws an agent cursor
@@ -26,7 +35,18 @@ Size
 $ kitfox type @e2 Ada && kitfox type Cheese Raclette && kitfox click "Send order"
 ```
 
-![2048 played by an agent through kitfox](docs/2048.gif)
+## See it
+
+<table>
+<tr>
+<td width="46%"><img src="docs/overlay.jpg" alt="2048 in Zen with the agent cursor, a caption and key hints drawn by the overlay"></td>
+<td><img src="docs/snapshot.png" alt="A kitfox snapshot of a form: refs like @e2 for every field and button"></td>
+</tr>
+<tr>
+<td><sub>What a person sees: the overlay shows where the agent points and what it does next.</sub></td>
+<td><sub>What the agent reads: plain text with a ref for everything it can act on.</sub></td>
+</tr>
+</table>
 
 ## Why
 
@@ -150,6 +170,8 @@ same daemon, so you can watch or step in from a terminal while an MCP client dri
 
 ## Measured: snapshot vs screenshot
 
+![Bar chart: tokens and read time, snapshot vs screenshot, on three pages](docs/bench.png)
+
 Measured with `kitfox bench --runs 10` on 2026-12-14. Setup: Zen 1.25.1b (Firefox engine), headed, viewport
 1280x720 CSS px at DPR 1, overlay off. Machine: Arch Linux laptop, Intel i5-8250U, kernel 6.18 LTS. Times are
 the median and p95 of 10 runs after a warm-up.
@@ -219,6 +241,11 @@ idle timeout and on SIGTERM, SIGINT or SIGHUP.
 
 **Commands act on the wrong tab in Zen**. Zen keeps hidden `about:blank` tabs that also report as visible.
 kitfox prefers the visible tab with real content. Use `kitfox tabs` and `kitfox tabs --select N` to be explicit.
+
+**Zen opens a small "Little Zen" window**. Zen opens a URL given on its command line in that popup window.
+kitfox never passes one: `launch --url` starts the browser on a blank page and navigates over BiDi, so you get
+a normal window. If you start Zen yourself for `attach`, leave the URL off the command line. `--headless` runs
+without any window.
 
 **Snapshot is cut off**. Raise `--max-chars`, use `--max-chars 0` for no limit, or scroll and use
 `--viewport-only`.
