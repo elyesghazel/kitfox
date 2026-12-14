@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>kitfox form</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+  label { display: block; margin: 12px 0 4px; }
+  input, select, textarea { font: inherit; padding: 6px 8px; width: 100%; box-sizing: border-box; }
+  input[type=checkbox], input[type=radio] { width: auto; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .card { cursor: pointer; border: 1px solid #ccc; border-radius: 8px; padding: 10px; margin: 16px 0; }
+  #result { margin-top: 20px; font-weight: 600; }
+  .spacer { height: 1600px; }
+</style>
+</head>
+<body>
+  <h1>Order a fondue</h1>
+  <p>Fill in the form. Read the <a href="#terms">terms</a> first.</p>
+  <p class="sr-only">screen reader only text</p>
+  <div style="display:none">secret hidden text</div>
+  <div style="position:absolute; left:-9999px">parked offscreen text</div>
+
+  <form id="f">
+    <label for="name">Name</label>
+    <input id="name" name="name" placeholder="Your name" required>
+    <label for="email">Email</label>
+    <input id="email" type="email" name="email">
+    <label for="pw">Password</label>
+    <input id="pw" type="password" name="pw">
+    <label for="cheese">Cheese</label>
+    <select id="cheese" name="cheese">
+      <option>Gruyere</option>
+      <option>Vacherin</option>
+      <option>Raclette</option>
+    </select>
+    <label><input type="checkbox" id="sub" name="sub"> Subscribe to news</label>
+    <fieldset>
+      <legend>Size</legend>
+      <label><input type="radio" name="size" value="s"> Small</label>
+      <label><input type="radio" name="size" value="l" checked> Large</label>
+    </fieldset>
+    <label for="notes">Notes</label>
+    <textarea id="notes" name="notes"></textarea>
+    <p><button type="submit">Send order</button></p>
+  </form>
+
+  <div class="card" id="card" onclick="this.textContent='Card opened'">Open the menu card</div>
+  <p><button type="button" id="counter-btn" onclick="this.dataset.n = (+this.dataset.n || 0) + 1; this.textContent = 'Clicked ' + this.dataset.n">Count clicks</button></p>
+  <div id="result" role="status"></div>
+  <div class="spacer"></div>
+  <h2 id="terms">Terms</h2>
+  <p>No refunds after the cheese has melted.</p>
+
+  <script>
+    document.getElementById('f').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const d = new FormData(e.target);
+      document.getElementById('result').textContent =
+        `Thanks, ${d.get('name')}! ${d.get('cheese')}, size ${d.get('size')}, news ${d.get('sub') ? 'yes' : 'no'}, notes: ${d.get('notes')}`;
+    });
+  </script>
+</body>
+</html>
