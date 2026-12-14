@@ -60,6 +60,7 @@ pub fn tools() -> Vec<Value> {
             json!({
                 "viewport_only": { "type": "boolean", "description": "only what is on screen" },
                 "max_chars": { "type": "integer", "description": "cap on output size (default 8000, 0 = none)" },
+            "hrefs": { "type": "boolean", "description": "show every link target in full" },
             }),
             &[],
         ),
@@ -157,6 +158,7 @@ pub fn to_request(name: &str, a: &Value) -> Result<Request> {
             viewport_only: b(a, "viewport_only"),
             max_chars: a.get("max_chars").and_then(Value::as_u64).map(|v| v as usize).unwrap_or_else(default_max_chars),
             json: false,
+            hrefs: b(a, "hrefs"),
         }),
         "click" => Request::Click { target: req_s(a, "target")?, say: s(a, "say") },
         "type" => Request::Type {

@@ -603,16 +603,16 @@ impl<B: Backend> Daemon<B> {
         }
     }
 
-    async fn snapshot_raw(&self, tab: &str, viewport_only: bool) -> Result<Snapshot> {
-        let v = self.rt(tab, &format!("__kfrt.snapshot({})", json!({ "viewportOnly": viewport_only }))).await?;
-        serde_json::from_value(v).context("decoding snapshot")
+    async fn snapshot_raw(&self, tab: &str, viewport_only: bool, hrefs: bool) -> Result<Value> {
+        self.rt(tab, &format!("__kfrt.snapshot({})", json!({ "viewportOnly": viewport_only, "hrefs": hrefs }))).await
     }
 
     async fn snapshot(&self, tab: &str, o: &SnapshotOpts) -> Result<Value> {
+        let v = self.snapshot_raw(tab, o.viewport_only, o.hrefs).await?;
         if o.json {
-            return self.rt(tab, &format!("__kfrt.snapshot({})", json!({ "viewportOnly": o.viewport_only }))).await;
+            return Ok(v);
         }
-        let s = self.snapshot_raw(tab, o.viewport_only).await?;
+        let s: Snapshot = serde_json::from_value(v).context("decoding snapshot")?;
         let text = snapshot::format_snapshot(&s, o.max_chars, o.viewport_only);
         Ok(json!({ "text": text, "chars": text.chars().count(), "refs": s.refs }))
     }
@@ -623,11 +623,12 @@ impl<B: Backend> Daemon<B> {
         let mut png = (Vec::new(), 0usize, (0u32, 0u32));
         let mut meta = (String::new(), String::new(), (0u32, 0u32), 0i64);
         // one warm-up round so the runtime is injected and caches are hot
-        let _ = self.snapshot_raw(tab, false).await?;
+        let _ = self.snapshot_raw(tab, false, false).await?;
         for _ in 0..n {
             for (viewport_only, acc) in [(true, &mut vp), (false, &mut full)] {
                 let t = Instant::now();
-                let s = self.snapshot_raw(tab, viewport_only).await?;
+                let s: Snapshot = serde_json::from_value(self.snapshot_raw(tab, viewport_only, false).await?)
+                    .context("decoding snapshot")?;
                 let text = snapshot::format_snapshot(&s, 0, viewport_only);
                 acc.0.push(t.elapsed().as_secs_f64() * 1000.0);
                 acc.1 = text.chars().count();

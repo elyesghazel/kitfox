@@ -92,6 +92,9 @@ enum Cmd {
         /// Raw structured snapshot as JSON
         #[arg(long)]
         json: bool,
+        /// Show every link target in full (by default hrefs that just repeat the link text are dropped)
+        #[arg(long)]
+        hrefs: bool,
     },
     /// Click an element: @e3, a CSS selector, or visible text (css:/text: prefixes force one)
     Click {
@@ -366,8 +369,8 @@ async fn run(cli: Cli) -> Result<()> {
         },
         Cmd::Goto { url, timeout } => Request::Goto { url, timeout_ms: Some(timeout * 1000) },
         Cmd::Back => Request::Back,
-        Cmd::Snapshot { max_chars, viewport_only, json } => {
-            Request::Snapshot(SnapshotOpts { viewport_only, max_chars, json })
+        Cmd::Snapshot { max_chars, viewport_only, json, hrefs } => {
+            Request::Snapshot(SnapshotOpts { viewport_only, max_chars, json, hrefs })
         }
         Cmd::Click { target, say } => Request::Click { target, say: say.say },
         Cmd::Type { target, text, submit, append, say } => Request::Type { target, text, submit, append, say: say.say },

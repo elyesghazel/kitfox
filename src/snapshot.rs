@@ -26,6 +26,9 @@ pub struct SnapshotOpts {
     /// Return the raw structured snapshot instead of text.
     #[serde(default)]
     pub json: bool,
+    /// Keep every href, even ones that only repeat the link text, uncut.
+    #[serde(default)]
+    pub hrefs: bool,
 }
 
 pub fn default_max_chars() -> usize {

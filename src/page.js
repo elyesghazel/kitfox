@@ -69,8 +69,22 @@
         if (u.pathname === location.pathname && u.search === location.search && u.hash) return u.hash;
         return cap(u.pathname + u.search + u.hash, 140);
       }
+      // other sites: query strings are mostly tracking noise
+      if (!curOpts.hrefs && u.search) return cap(u.origin + u.pathname, 100) + '?…';
       return cap(u.href, 140);
     } catch (e) { return cap(raw, 140); }
+  }
+
+  let curOpts = {};
+  const normName = (s) => { try { s = decodeURIComponent(s); } catch (e) { /* keep raw */ } return s.toLowerCase().replace(/[_\s-]+/g, ' ').trim(); };
+
+  // An href that only repeats the link text (`"Life cycle" -> #Life_cycle`, `"Tokyo" -> /wiki/Tokyo`)
+  // or points at the current page adds tokens but no information.
+  function redundantHref(h, name) {
+    if (curOpts.hrefs) return false;
+    if (h === location.pathname + location.search) return true;
+    const last = h.startsWith('#') ? h.slice(1) : h.split(/[?#]/)[0].split('/').filter(Boolean).pop() || '';
+    return !!name && normName(last) === normName(name);
   }
 
   function info(el, role) {
@@ -106,7 +120,7 @@
     if (el.readOnly && (tag === 'INPUT' || tag === 'TEXTAREA')) states.push('readonly');
     if (document.activeElement === el) states.push('focused');
     if (states.length) o.states = states;
-    if (role === 'link') o.href = shortHref(el);
+    if (role === 'link') { const h = shortHref(el); if (!redundantHref(h, o.name)) o.href = h; }
     return o;
   }
 
@@ -126,6 +140,7 @@
 
   function snapshot(opts) {
     opts = opts || {};
+    curOpts = opts;
     const vw = innerWidth, vh = innerHeight;
     const docW = Math.max(document.documentElement.scrollWidth, vw);
     const refs = new Map();
